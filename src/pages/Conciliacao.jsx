@@ -429,6 +429,8 @@ export default function Conciliacao({
       atualizadoEm: serverTimestamp(),
     }).catch((error) => console.error(error))
     await marcar(mov, { lancamentoId: lanc.id, lancamentoTipo: entrada ? 'arrecadacao' : 'despesa', ignorado: false }, 'Movimento conciliado.')
+    // Atualiza as listas de Arrecadações/Contas a pagar (descrição do banco e observação)
+    await aoAtualizar()
   }
   const desfazer = (mov) => marcar(mov, { lancamentoId: '', lancamentoTipo: '', ignorado: false })
   const ignorar = (mov) => marcar(mov, { ignorado: true }, 'Movimento ignorado.')
