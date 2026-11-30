@@ -75,7 +75,7 @@ export default function Carteirinhas({ membros }) {
     return mapa
   }, [emitidas])
   const listaEmitidas = useMemo(
-    () => Object.values(registroPorMembro).sort((a, b) => (b.numeroSeq || 0) - (a.numeroSeq || 0)),
+    () => Object.values(registroPorMembro).sort((a, b) => (a.numeroSeq || 0) - (b.numeroSeq || 0)),
     [registroPorMembro],
   )
   // Registros antigos (substituídos por uma emissão mais nova do mesmo membro)
@@ -302,6 +302,33 @@ export default function Carteirinhas({ membros }) {
     }
   }
 
+  // Coloca a carteirinha como FG-0001 e empurra as demais (mantendo a ordem atual) para 0002, 0003...
+  // O QR code de cada uma continua o mesmo; só a matrícula muda.
+  async function tornarPrimeira(c) {
+    const ordem = [c, ...listaEmitidas.filter((x) => x.id !== c.id).sort((a, b) => (a.numeroSeq || 0) - (b.numeroSeq || 0))]
+    const mudancas = ordem
+      .map((x, i) => ({ x, numeroSeq: i + 1, numero: `FG-${String(i + 1).padStart(4, '0')}` }))
+      .filter(({ x, numero }) => x.numero !== numero)
+    if (!mudancas.length) return
+    if (!confirm(
+      `Colocar ${c.nome} como FG-0001?\n\n` +
+        mudancas.map(({ x, numero }) => `${x.nome}: ${x.numero} → ${numero}`).join('\n') +
+        '\n\nOs QR codes continuam os mesmos. As carteirinhas já impressas mostram a matrícula antiga: reimprima as que mudaram.',
+    )) return
+    try {
+      const batch = writeBatch(db)
+      mudancas.forEach(({ x, numero, numeroSeq }) => {
+        batch.update(doc(db, 'carteirinhas', x.id), { numero, numeroSeq, renumeradaEm: serverTimestamp() })
+      })
+      await batch.commit()
+      await carregarEmitidas()
+      mostrarAviso('Matrículas atualizadas. Reimprima as carteirinhas que mudaram de número.', 'sucesso')
+    } catch (error) {
+      console.error(error)
+      mostrarAviso('Não foi possível mudar as matrículas.', 'erro')
+    }
+  }
+
   async function cancelar(c) {
     if (!confirm(`Cancelar a carteirinha ${c.numero} de ${c.nome}? O QR code passará a mostrar que ela não é válida.`)) return
     try {
@@ -463,6 +490,11 @@ export default function Carteirinhas({ membros }) {
                       <td className="cart-actions">
                         <button type="button" className="edit-button" onClick={() => reimprimir(c)}>Reimprimir</button>
                         <button type="button" className="edit-button" onClick={() => reimprimir(c, 'jpeg')}>JPEG</button>
+                        {c.numero !== 'FG-0001' && (
+                          <button type="button" className="edit-button" title="Colocar como FG-0001 e subir as demais" onClick={() => tornarPrimeira(c)}>
+                            ⬆ FG-0001
+                          </button>
+                        )}
                         {c.ativa !== false && (
                           <button type="button" className="deactivate-button" onClick={() => cancelar(c)}>Cancelar</button>
                         )}

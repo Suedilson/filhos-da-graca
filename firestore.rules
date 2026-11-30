@@ -243,7 +243,12 @@ service cloud.firestore {
           .hasOnly(['nome', 'funcao', 'validade', 'emitidaEm', 'ativa', 'reemitidaEm']) &&
           request.resource.data.ativa == true &&
           request.resource.data.nome is string && request.resource.data.nome.size() <= 140 &&
-          request.resource.data.funcao is string && request.resource.data.funcao.size() <= 60)
+          request.resource.data.funcao is string && request.resource.data.funcao.size() <= 60) ||
+        // Mudança de matrícula (ex.: colocar o pastor como FG-0001)
+        (request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['numero', 'numeroSeq', 'renumeradaEm']) &&
+          request.resource.data.numero is string && request.resource.data.numero.matches('^FG-[0-9]{4,6}$') &&
+          request.resource.data.numeroSeq is int)
       );
       // Remove registros antigos de emissões repetidas (fica uma por membro)
       allow delete: if hasPermission('carteirinhas') || adminProfile();
