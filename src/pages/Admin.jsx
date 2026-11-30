@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 
 const MODOS_MEMBROS = ['lista', 'cadastro', 'pastoral', 'aniversariantes', 'carteirinhas', 'boasVindas']
-const MODOS_FINANCEIRO = ['dashboard', 'contas', 'arrecadacoes', 'pagar', 'aprovisionamentos', 'conciliacao', 'relatorios']
+const MODOS_FINANCEIRO = ['dashboard', 'contas', 'arrecadacoes', 'pagar', 'aprovisionamentos', 'conciliacao', 'dre', 'relatorios']
 
 // A aba aberta fica no endereço (/admin#membros, /admin#membros/cadastro), assim o botão
 // Voltar do navegador ou do celular volta para a aba anterior em vez de sair do painel.
@@ -59,6 +59,7 @@ import './Admin.css'
 import Louvor from './Louvor'
 import FinanceiroDashboard from './FinanceiroDashboard'
 import Conciliacao from './Conciliacao'
+import Dre from './Dre'
 import Carteirinhas from './Carteirinhas'
 import CarteirinhaViewer from './CarteirinhaViewer'
 import { gerarPdfCarteirinhas, TEXTO_VERSO_PADRAO } from '../services/carteirinhaPdf'
@@ -9086,6 +9087,15 @@ function formatarMoeda(valor) {
 
       <button
         type="button"
+        className={modoFinanceiro === 'dre' ? 'active' : ''}
+        onClick={() => setModoFinanceiro('dre')}
+      >
+        <span>📈</span>
+        DRE
+      </button>
+
+      <button
+        type="button"
         className={modoFinanceiro === 'relatorios' ? 'active' : ''}
         onClick={() => setModoFinanceiro('relatorios')}
       >
@@ -9096,6 +9106,39 @@ function formatarMoeda(valor) {
 
     {renderizarModalPagamento()}
     {renderizarModalAssociacaoGazofilacio()}
+
+    {modoFinanceiro === 'dre' && (
+      <Dre
+        arrecadacoes={arrecadacoes}
+        contasPagar={contasPagar}
+        ano={anoFiltroFinanceiro || new Date().getFullYear()}
+        meses={mesesFiltroFinanceiro}
+        filtros={
+          <div className="finance-premium-filters">
+            <div className="finance-filter-header">{renderizarFiltroAnoFinanceiro()}</div>
+            <div className="finance-month-filter">
+              <button
+                type="button"
+                className={mesesFiltroFinanceiro.length === mesesFinanceiro.length ? 'active' : ''}
+                onClick={selecionarTodosMesesFinanceiro}
+              >
+                Todos os meses
+              </button>
+              {mesesFinanceiro.map((mes) => (
+                <button
+                  type="button"
+                  className={mesesFiltroFinanceiro.includes(mes.valor) ? 'active' : ''}
+                  onClick={() => alternarMesFiltroFinanceiro(mes.valor)}
+                  key={mes.valor}
+                >
+                  {mes.nome}
+                </button>
+              ))}
+            </div>
+          </div>
+        }
+      />
+    )}
 
     {modoFinanceiro === 'conciliacao' && (
       <Conciliacao

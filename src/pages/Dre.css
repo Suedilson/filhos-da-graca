@@ -1,0 +1,192 @@
+/* DRE — Demonstração do resultado */
+.dre-regime {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 14px 0;
+  color: #17105f;
+  font-weight: 800;
+}
+
+.dre-regime button {
+  width: auto !important;
+  padding: 8px 14px !important;
+  border-radius: 999px !important;
+  background: #f5f3ff !important;
+  color: #17105f !important;
+  border: 1px solid rgba(23, 16, 95, 0.15) !important;
+  box-shadow: none !important;
+  font-weight: 800;
+}
+
+.dre-regime button small {
+  font-weight: 500;
+  opacity: 0.75;
+}
+
+.dre-regime button.on {
+  background: #17105f !important;
+  color: #ffffff !important;
+}
+
+.dre-cards {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.dre-cards article {
+  display: grid;
+  gap: 4px;
+  padding: 14px 16px;
+  border-radius: 16px;
+  background: #ffffff;
+  border: 1px solid rgba(23, 16, 95, 0.08);
+}
+
+.dre-cards span {
+  color: #60708a;
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.dre-cards strong {
+  color: #17105f;
+  font-size: 1.25rem;
+}
+
+.dre-cards .in strong,
+.dre-cards .ok strong {
+  color: #1a7f37;
+}
+
+.dre-cards .out strong,
+.dre-cards .neg strong {
+  color: #c62828;
+}
+
+.dre-table {
+  width: 100%;
+  border-collapse: collapse;
+  background: #ffffff;
+  border-radius: 16px;
+  overflow: hidden;
+  font-size: 0.9rem;
+}
+
+.dre-table th {
+  padding: 10px 12px;
+  background: #17105f;
+  color: #ffffff;
+  text-align: left;
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+
+.dre-table td {
+  padding: 8px 12px;
+  border-bottom: 1px solid rgba(23, 16, 95, 0.06);
+  color: #24304a;
+}
+
+.dre-table .dre-num {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.dre-table .dre-conta {
+  padding-left: 26px;
+}
+
+.dre-table .dre-sem {
+  color: #8a94a8;
+  font-style: italic;
+}
+
+.dre-table .dre-total {
+  font-weight: 800;
+}
+
+.dre-table .dre-pct {
+  color: #60708a;
+  font-size: 0.82rem;
+}
+
+.dre-table .neg {
+  color: #c62828;
+}
+
+.dre-secao td {
+  padding-top: 14px;
+  background: #f7f8fc;
+  color: #17105f;
+  font-weight: 900;
+  text-transform: uppercase;
+  font-size: 0.78rem;
+  letter-spacing: 0.04em;
+}
+
+.dre-subtotal td {
+  font-weight: 800;
+  background: #fbfaff;
+}
+
+.dre-subtotal.in td:first-child {
+  color: #1a7f37;
+}
+
+.dre-subtotal.out td:first-child {
+  color: #c62828;
+}
+
+.dre-resultado td {
+  font-weight: 900;
+  font-size: 1rem;
+  border-top: 2px solid #17105f;
+  background: #f1faea;
+}
+
+.dre-resultado.neg td {
+  background: #fff1f1;
+}
+
+.dre-nota,
+.dre-vazio {
+  margin-top: 10px;
+  color: #60708a;
+  font-size: 0.82rem;
+}
+
+@media (max-width: 760px) {
+  .dre-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* Impressão: só a DRE (o botão marca o body antes de imprimir) */
+@media print {
+  body.imprimindo-dre * {
+    visibility: hidden;
+  }
+
+  body.imprimindo-dre .dre,
+  body.imprimindo-dre .dre * {
+    visibility: visible;
+  }
+
+  body.imprimindo-dre .dre {
+    position: absolute;
+    inset: 0;
+  }
+
+  body.imprimindo-dre .dre .finance-export-actions,
+  body.imprimindo-dre .dre .finance-premium-filters,
+  body.imprimindo-dre .dre .dre-regime button:not(.on) {
+    display: none !important;
+  }
+}
