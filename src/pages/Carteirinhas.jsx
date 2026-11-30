@@ -66,6 +66,24 @@ export default function Carteirinhas({ membros }) {
     return mapa
   }, [emitidas])
 
+  // Uma carteirinha por membro: a mais recente (ativa ou cancelada)
+  const registroPorMembro = useMemo(() => {
+    const mapa = {}
+    for (const c of emitidas) {
+      if (!mapa[c.membroId] || (c.numeroSeq || 0) > (mapa[c.membroId].numeroSeq || 0)) mapa[c.membroId] = c
+    }
+    return mapa
+  }, [emitidas])
+  const listaEmitidas = useMemo(
+    () => Object.values(registroPorMembro).sort((a, b) => (b.numeroSeq || 0) - (a.numeroSeq || 0)),
+    [registroPorMembro],
+  )
+  // Registros antigos (substituídos por uma emissão mais nova do mesmo membro)
+  const antigas = useMemo(
+    () => emitidas.filter((c) => registroPorMembro[c.membroId] && registroPorMembro[c.membroId].id !== c.id),
+    [emitidas, registroPorMembro],
+  )
+
   async function buscarEmitidas() {
     const snap = await getDocs(collection(db, 'carteirinhas'))
     return snap.docs
@@ -178,13 +196,30 @@ export default function Carteirinhas({ membros }) {
     try {
       const maiorSeq = emitidas.reduce((maior, c) => Math.max(maior, c.numeroSeq || 0), 0)
       const batch = writeBatch(db)
-      const cartoes = lista.map((m, i) => {
-        const numeroSeq = maiorSeq + i + 1
+      let novos = 0
+      const cartoes = lista.map((m) => {
+        // Já tem carteirinha: sobrescreve a mesma (mesmo número e mesmo QR code)
+        const existente = registroPorMembro[m.id]
+        if (existente) {
+          const dados = dadosDoCartao(m, { numero: existente.numero, codigo: existente.id })
+          batch.update(doc(db, 'carteirinhas', existente.id), {
+            nome: m.nome,
+            funcao: dados.funcao,
+            validade,
+            emitidaEm: dados.emitidaEm,
+            ativa: true,
+            reemitidaEm: serverTimestamp(),
+          })
+          // Registros antigos do mesmo membro saem
+          emitidas
+            .filter((c) => c.membroId === m.id && c.id !== existente.id)
+            .forEach((c) => batch.delete(doc(db, 'carteirinhas', c.id)))
+          return dados
+        }
+        novos += 1
+        const numeroSeq = maiorSeq + novos
         const codigo = gerarCodigo()
         const dados = dadosDoCartao(m, { numero: `FG-${String(numeroSeq).padStart(4, '0')}`, codigo })
-        // A carteirinha anterior do membro deixa de valer
-        const anterior = ultimaPorMembro[m.id]
-        if (anterior) batch.update(doc(db, 'carteirinhas', anterior.id), { ativa: false, substituidaEm: serverTimestamp() })
         batch.set(doc(db, 'carteirinhas', codigo), {
           membroId: m.id,
           nome: m.nome,
@@ -243,6 +278,27 @@ export default function Carteirinhas({ membros }) {
     } catch (error) {
       console.error(error)
       mostrarAviso('Não foi possível gerar o arquivo.', 'erro')
+    }
+  }
+
+  async function removerAntigas() {
+    if (!antigas.length) return
+    if (!confirm(
+      `Remover ${antigas.length} registro(s) antigo(s) de carteirinha?\n\n` +
+        'Fica só a carteirinha mais recente de cada membro. Os QR codes desses registros antigos deixam de existir ' +
+        '(eles já tinham sido substituídos). Isso não pode ser desfeito.',
+    )) return
+    try {
+      for (let i = 0; i < antigas.length; i += 400) {
+        const batch = writeBatch(db)
+        antigas.slice(i, i + 400).forEach((c) => batch.delete(doc(db, 'carteirinhas', c.id)))
+        await batch.commit()
+      }
+      await carregarEmitidas()
+      mostrarAviso('Registros antigos removidos. Agora há uma carteirinha por membro.', 'sucesso')
+    } catch (error) {
+      console.error(error)
+      mostrarAviso('Não foi possível remover os registros antigos.', 'erro')
     }
   }
 
@@ -377,6 +433,14 @@ export default function Carteirinhas({ membros }) {
 
       <div className="cart-issued">
         <div className="cart-step"><b>3</b> Carteirinhas emitidas</div>
+        {antigas.length > 0 && (
+          <div className="cart-antigas">
+            <span>
+              Há <b>{antigas.length}</b> registro(s) antigo(s) de emissões repetidas. A lista já mostra só a mais recente de cada membro.
+            </span>
+            <button type="button" className="deactivate-button" onClick={removerAntigas}>Remover antigos</button>
+          </div>
+        )}
         {emitidas.length === 0 ? (
           <p className="cart-empty">Nenhuma carteirinha emitida ainda.</p>
         ) : (
@@ -386,7 +450,7 @@ export default function Carteirinhas({ membros }) {
                 <tr><th>Matrícula</th><th>Membro</th><th>Função</th><th>Emissão</th><th>Validade</th><th>Situação</th><th /></tr>
               </thead>
               <tbody>
-                {emitidas.map((c) => {
+                {listaEmitidas.map((c) => {
                   const s = situacao(c)
                   return (
                     <tr key={c.id}>

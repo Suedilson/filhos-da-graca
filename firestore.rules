@@ -234,11 +234,19 @@ service cloud.firestore {
         request.resource.data.nome is string && request.resource.data.nome.size() <= 140 &&
         request.resource.data.funcao is string && request.resource.data.funcao.size() <= 60 &&
         request.resource.data.ativa == true;
-      allow update: if (hasPermission('carteirinhas') || adminProfile()) &&
-        request.resource.data.diff(resource.data).affectedKeys()
+      // Cancelar/substituir, ou reemitir a mesma carteirinha (sobrescreve validade, emissão, função e nome)
+      allow update: if (hasPermission('carteirinhas') || adminProfile()) && (
+        (request.resource.data.diff(resource.data).affectedKeys()
           .hasOnly(['ativa', 'canceladaEm', 'substituidaEm']) &&
-        request.resource.data.ativa == false;
-      allow delete: if false;
+          request.resource.data.ativa == false) ||
+        (request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['nome', 'funcao', 'validade', 'emitidaEm', 'ativa', 'reemitidaEm']) &&
+          request.resource.data.ativa == true &&
+          request.resource.data.nome is string && request.resource.data.nome.size() <= 140 &&
+          request.resource.data.funcao is string && request.resource.data.funcao.size() <= 60)
+      );
+      // Remove registros antigos de emissões repetidas (fica uma por membro)
+      allow delete: if hasPermission('carteirinhas') || adminProfile();
     }
 
     match /aniversariantesPublicos/{id} {
@@ -347,9 +355,26 @@ service cloud.firestore {
         data.responsavel is string;
     }
 
+    function worshipCatalogChange(id) {
+      let path = /databases/$(database)/documents/louvorControle/repertorio;
+      let next = getAfter(path).data;
+      return next.musicaId == id && next.atualizadoEm == request.time &&
+        next.atualizadoPor == request.auth.uid &&
+        next.versao == (exists(path) ? get(path).data.versao : 0) + 1;
+    }
+
+    match /louvorControle/{id} {
+      allow read: if louvorAccess();
+      allow create, update: if id == 'repertorio' && louvorAccess() &&
+        request.resource.data.keys().hasOnly(['versao', 'musicaId', 'atualizadoEm', 'atualizadoPor']) &&
+        request.resource.data.versao is int && request.resource.data.musicaId is string &&
+        worshipCatalogChange(request.resource.data.musicaId);
+      allow delete: if false;
+    }
+
     match /louvorMusicas/{id} {
       allow read: if louvorAccess();
-      allow create, update: if louvorAccess() &&
+      allow create, update: if louvorAccess() && worshipCatalogChange(id) &&
         request.resource.data.keys().hasOnly(['titulo', 'autor', 'letra', 'tom',
           'notas', 'ministros', 'ativo', 'atualizadoEm', 'atualizadoPor']) &&
         request.resource.data.titulo is string && request.resource.data.titulo.size() > 0 &&
@@ -362,7 +387,7 @@ service cloud.firestore {
         request.resource.data.ativo is bool &&
         request.resource.data.atualizadoPor == request.auth.uid &&
         request.resource.data.atualizadoEm == request.time;
-      allow delete: if false;
+      allow delete: if louvorAccess() && worshipCatalogChange(id);
     }
 
     match /louvorEscalas/{id} {

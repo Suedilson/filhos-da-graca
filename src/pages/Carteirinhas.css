@@ -394,3 +394,20 @@
     grid-template-columns: 1fr;
   }
 }
+
+.cart-antigas {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: #fff6e5;
+  border: 1px solid rgba(214, 140, 0, 0.35);
+  color: #6b5a3a;
+}
+
+.cart-antigas button {
+  width: auto !important;
+  white-space: nowrap;
+}
