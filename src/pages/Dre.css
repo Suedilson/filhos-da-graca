@@ -190,3 +190,48 @@
     display: none !important;
   }
 }
+
+/* Cores: totais na cor padrão do painel, receitas num tom mais claro */
+.dre-table tr.dre-linha-receita td {
+  background: #f1edff;
+}
+
+.dre-table tr.dre-linha-receita:hover td {
+  background: #e7e1ff;
+}
+
+.dre-table tr.dre-subtotal td,
+.dre-table tr.dre-resultado td {
+  background: #17105f;
+  color: #ffffff;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.dre-table tr.dre-subtotal td:first-child,
+.dre-table tr.dre-resultado td:first-child {
+  color: #ffffff;
+}
+
+.dre-table tr.dre-subtotal .dre-pct,
+.dre-table tr.dre-resultado .dre-pct {
+  color: rgba(255, 255, 255, 0.75);
+}
+
+.dre-table tr.dre-subtotal .neg,
+.dre-table tr.dre-resultado .neg {
+  color: #ffb3b3;
+}
+
+.dre-table tr.dre-resultado td {
+  background: #2a1d8f;
+  border-top: 3px solid #6fbd2a;
+  font-size: 1.02rem;
+}
+
+.dre-table tr.dre-resultado.neg td {
+  border-top-color: #ff6b6b;
+}
+
+.dre-table tr.dre-resultado.ok .dre-total {
+  color: #b8f28a;
+}

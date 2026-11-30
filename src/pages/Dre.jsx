@@ -111,7 +111,7 @@ export default function Dre({ arrecadacoes, contasPagar, ano, meses, filtros }) 
                 <tr><td className="dre-conta dre-sem">Nenhuma arrecadação no período</td>{celulas({ porMes: {}, total: 0 })}</tr>
               )}
               {dre.linhasReceita.map((l) => (
-                <tr key={`r-${l.nome}`}><td className="dre-conta">{l.nome}</td>{celulas(l)}</tr>
+                <tr key={`r-${l.nome}`} className="dre-linha-receita"><td className="dre-conta">{l.nome}</td>{celulas(l)}</tr>
               ))}
               <tr className="dre-subtotal in"><td>(=) Total de receitas</td>{celulas(dre.totalReceita)}</tr>
 
