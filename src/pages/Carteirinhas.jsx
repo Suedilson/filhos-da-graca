@@ -8,7 +8,7 @@ import {
 } from 'firebase/firestore'
 import { db } from '../services/firebase'
 import { mostrarAviso } from '../services/avisos'
-import { gerarPdfCarteirinhas, TEXTO_VERSO_PADRAO } from '../services/carteirinhaPdf'
+import { gerarJpegCarteirinha, gerarPdfCarteirinhas, TEXTO_VERSO_PADRAO } from '../services/carteirinhaPdf'
 import './Carteirinhas.css'
 
 const hojeISO = () => new Date().toISOString().slice(0, 10)
@@ -36,7 +36,7 @@ export default function Carteirinhas({ membros }) {
   const [busca, setBusca] = useState('')
   const [selecionados, setSelecionados] = useState([])
   const [validade, setValidade] = useState(somarAnos(hojeISO(), 2))
-  const [formato, setFormato] = useState('a4')
+  const [formato, setFormato] = useState('lado')
   const [incluirVerso, setIncluirVerso] = useState(true)
   const [textoVerso, setTextoVerso] = useState(TEXTO_VERSO_PADRAO)
   const [funcoes, setFuncoes] = useState({})
@@ -145,8 +145,26 @@ export default function Carteirinhas({ membros }) {
     pdf.save(nome)
   }
 
-  // Emite (grava no banco) e baixa o PDF
-  async function emitir() {
+  function baixarArquivo(blob, nome) {
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = nome
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
+
+  // Uma imagem JPEG por carteirinha (frente e verso lado a lado)
+  async function baixarJpegs(cartoes) {
+    for (const dados of cartoes) {
+      const blob = await gerarJpegCarteirinha(dados, { incluirVerso })
+      const primeiroNome = String(dados.nome || '').split(' ')[0].toLowerCase() || 'membro'
+      baixarArquivo(blob, `carteirinha-${dados.numero || primeiroNome}-${primeiroNome}.jpg`)
+    }
+  }
+
+  // Emite (grava no banco) e baixa o PDF ou as imagens JPEG
+  async function emitir(tipo = 'pdf') {
     const lista = ativos.filter((m) => selecionados.includes(m.id))
     if (lista.length === 0) {
       mostrarAviso('Selecione pelo menos um membro.', 'erro')
@@ -181,9 +199,16 @@ export default function Carteirinhas({ membros }) {
         return dados
       })
       await batch.commit()
-      const pdf = await gerarPdfCarteirinhas(cartoes, { formato, incluirVerso })
-      baixar(pdf, lista.length === 1 ? `carteirinha-${lista[0].nome.split(' ')[0].toLowerCase()}.pdf` : `carteirinhas-${hojeISO()}.pdf`)
-      mostrarAviso(`${lista.length} carteirinha(s) emitida(s). O PDF foi baixado.`, 'sucesso')
+      if (tipo === 'jpeg') {
+        await baixarJpegs(cartoes)
+      } else {
+        const pdf = await gerarPdfCarteirinhas(cartoes, { formato, incluirVerso })
+        baixar(pdf, lista.length === 1 ? `carteirinha-${lista[0].nome.split(' ')[0].toLowerCase()}.pdf` : `carteirinhas-${hojeISO()}.pdf`)
+      }
+      mostrarAviso(
+        `${lista.length} carteirinha(s) emitida(s). ${tipo === 'jpeg' ? 'As imagens JPEG foram baixadas.' : 'O PDF foi baixado.'}`,
+        'sucesso',
+      )
       setSelecionados([])
       await carregarEmitidas()
     } catch (error) {
@@ -194,10 +219,9 @@ export default function Carteirinhas({ membros }) {
     }
   }
 
-  async function reimprimir(c) {
+  async function reimprimir(c, tipo = 'pdf') {
     const membro = membros.find((m) => m.id === c.membroId) || {}
-    const pdf = await gerarPdfCarteirinhas(
-      [{
+    const dados = {
         nome: c.nome,
         foto: membro.foto,
         nascimento: membro.nascimento,
@@ -208,10 +232,18 @@ export default function Carteirinhas({ membros }) {
         textoVerso,
         numero: c.numero,
         codigo: c.id,
-      }],
-      { formato, incluirVerso },
-    )
-    baixar(pdf, `carteirinha-${c.numero}.pdf`)
+      }
+    try {
+      if (tipo === 'jpeg') {
+        await baixarJpegs([dados])
+      } else {
+        const pdf = await gerarPdfCarteirinhas([dados], { formato, incluirVerso })
+        baixar(pdf, `carteirinha-${c.numero}.pdf`)
+      }
+    } catch (error) {
+      console.error(error)
+      mostrarAviso('Não foi possível gerar o arquivo.', 'erro')
+    }
   }
 
   async function cancelar(c) {
@@ -305,7 +337,8 @@ export default function Carteirinhas({ membros }) {
             <label>
               Formato do PDF
               <select value={formato} onChange={(e) => setFormato(e.target.value)}>
-                <option value="a4">Folha A4 – 10 por folha (impressora comum)</option>
+                <option value="lado">Folha A4 – frente e verso na mesma página (5 por folha)</option>
+                <option value="a4">Folha A4 – 10 por folha, verso na folha seguinte (frente e verso)</option>
                 <option value="cartao">Cartão 85,6 × 54 mm (impressora de PVC)</option>
               </select>
             </label>
@@ -327,9 +360,14 @@ export default function Carteirinhas({ membros }) {
             )}
           </div>
 
-          <button type="button" className="cart-emit" onClick={emitir} disabled={gerando || selecionados.length === 0}>
-            {gerando ? 'Gerando...' : `Emitir e baixar PDF${selecionados.length ? ` (${selecionados.length})` : ''}`}
-          </button>
+          <div className="cart-emit-actions">
+            <button type="button" className="cart-emit" onClick={() => emitir('pdf')} disabled={gerando || selecionados.length === 0}>
+              {gerando ? 'Gerando...' : `Emitir e baixar PDF${selecionados.length ? ` (${selecionados.length})` : ''}`}
+            </button>
+            <button type="button" className="cart-emit cart-emit-jpeg" onClick={() => emitir('jpeg')} disabled={gerando || selecionados.length === 0}>
+              🖼 Emitir e baixar JPEG
+            </button>
+          </div>
           <small className="member-field-hint">
             Ao imprimir, escolha <b>Tamanho real / 100%</b> (não use “Ajustar à página”). No A4, use papel de 180 g ou mais e
             frente e verso virando pela borda longa. A emissão cancela a carteirinha anterior do membro.
@@ -360,6 +398,7 @@ export default function Carteirinhas({ membros }) {
                       <td><span className={`cart-badge ${s.classe}`}>{s.texto}</span></td>
                       <td className="cart-actions">
                         <button type="button" className="edit-button" onClick={() => reimprimir(c)}>Reimprimir</button>
+                        <button type="button" className="edit-button" onClick={() => reimprimir(c, 'jpeg')}>JPEG</button>
                         {c.ativa !== false && (
                           <button type="button" className="deactivate-button" onClick={() => cancelar(c)}>Cancelar</button>
                         )}

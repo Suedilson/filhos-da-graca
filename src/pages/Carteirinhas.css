@@ -376,3 +376,21 @@
   font-weight: 700;
   text-decoration: none;
 }
+
+.cart-emit-actions {
+  display: grid;
+  grid-template-columns: 2fr 1fr;
+  gap: 10px;
+}
+
+.cart-emit.cart-emit-jpeg {
+  background: #ffffff !important;
+  color: #17105f !important;
+  border: 2px solid #17105f !important;
+}
+
+@media (max-width: 560px) {
+  .cart-emit-actions {
+    grid-template-columns: 1fr;
+  }
+}

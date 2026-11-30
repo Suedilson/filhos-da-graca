@@ -305,11 +305,54 @@ function marcasDeCorte(pdf, x, y) {
 }
 
 /**
- * formato: 'a4' (10 por folha, verso espelhado na folha seguinte) ou 'cartao' (uma página por face, 85,6 × 54 mm)
+ * formato:
+ *  'lado'   – folha A4 com frente e verso LADO A LADO na mesma página (5 carteirinhas por folha)
+ *  'a4'     – 10 por folha, verso espelhado na folha seguinte (impressão frente e verso)
+ *  'cartao' – uma página por face, 85,6 × 54 mm (impressora de PVC)
+ *  'imagem' – uma página com frente e verso lado a lado, fundo branco (base do JPEG)
  */
-export async function gerarPdfCarteirinhas(lista, { formato = 'a4', incluirVerso = true } = {}) {
+export async function gerarPdfCarteirinhas(lista, { formato = 'lado', incluirVerso = true } = {}) {
   const recursos = await Promise.all(lista.map(prepararRecursos))
   const { largura: L, altura: A } = CARTAO
+
+  if (formato === 'imagem') {
+    const m = 4
+    const largura = incluirVerso ? 2 * L + 3 * m : L + 2 * m
+    const altura = A + 2 * m
+    const pdf = new jsPDF({ unit: 'mm', format: [largura, altura], orientation: 'landscape' })
+    lista.forEach((dados, i) => {
+      if (i > 0) pdf.addPage([largura, altura], 'landscape')
+      pdf.setFillColor(255, 255, 255)
+      pdf.rect(0, 0, largura, altura, 'F')
+      desenharFrente(pdf, m, m, dados, recursos[i])
+      if (incluirVerso) desenharVerso(pdf, L + 2 * m, m, dados, recursos[i])
+    })
+    return pdf
+  }
+
+  if (formato === 'lado' && incluirVerso) {
+    const pdf = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait' })
+    const porFolha = 5
+    const espacoX = 6
+    const espacoY = 3
+    const margemX = (210 - 2 * L - espacoX) / 2
+    const margemY = (297 - porFolha * A - (porFolha - 1) * espacoY) / 2
+    lista.forEach((dados, i) => {
+      const n = i % porFolha
+      if (i > 0 && n === 0) pdf.addPage('a4', 'portrait')
+      const y = margemY + n * (A + espacoY)
+      desenharFrente(pdf, margemX, y, dados, recursos[i])
+      marcasDeCorte(pdf, margemX, y)
+      desenharVerso(pdf, margemX + L + espacoX, y, dados, recursos[i])
+      marcasDeCorte(pdf, margemX + L + espacoX, y)
+      if (n === porFolha - 1 || i === lista.length - 1) {
+        pdf.setFontSize(6)
+        pdf.setTextColor(150, 150, 150)
+        pdf.text('Frente (esquerda) e verso (direita) - imprima em "Tamanho real (100%)"', 105, 293, { align: 'center' })
+      }
+    })
+    return pdf
+  }
 
   if (formato === 'cartao') {
     const pdf = new jsPDF({ unit: 'mm', format: [L, A], orientation: 'landscape' })
@@ -324,6 +367,7 @@ export async function gerarPdfCarteirinhas(lista, { formato = 'a4', incluirVerso
     return pdf
   }
 
+  // 'a4' (ou 'lado' sem verso): grade de 10 frentes por folha
   const pdf = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait' })
   const colunas = 2
   const linhas = 5
@@ -368,4 +412,26 @@ export async function gerarPdfCarteirinhas(lista, { formato = 'a4', incluirVerso
     }
   }
   return pdf
+}
+
+// JPEG de uma carteirinha (frente e verso lado a lado), em alta resolução para impressão
+export async function gerarJpegCarteirinha(dados, { incluirVerso = true, dpi = 300 } = {}) {
+  const pdf = await gerarPdfCarteirinhas([dados], { formato: 'imagem', incluirVerso })
+  const pdfjs = await import('pdfjs-dist')
+  const { default: worker } = await import('pdfjs-dist/build/pdf.worker.min.mjs?url')
+  pdfjs.GlobalWorkerOptions.workerSrc = worker
+  const documento = await pdfjs.getDocument({ data: new Uint8Array(pdf.output('arraybuffer')) }).promise
+  const pagina = await documento.getPage(1)
+  // A página do PDF é medida em pontos (1/72 pol.): escala = dpi / 72
+  const viewport = pagina.getViewport({ scale: dpi / 72 })
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.round(viewport.width)
+  canvas.height = Math.round(viewport.height)
+  const ctx = canvas.getContext('2d')
+  ctx.fillStyle = '#ffffff'
+  ctx.fillRect(0, 0, canvas.width, canvas.height)
+  await pagina.render({ canvasContext: ctx, viewport }).promise
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('Falha ao gerar a imagem.'))), 'image/jpeg', 0.92)
+  })
 }
