@@ -432,6 +432,11 @@ service cloud.firestore {
       allow read, write: if hasPermission('financeiro');
     }
 
+    // Transferências entre contas da igreja
+    match /transferencias/{id} {
+      allow read, write: if hasPermission('financeiro');
+    }
+
     match /extratoSaldos/{id} {
       allow read, write: if hasPermission('financeiro');
     }

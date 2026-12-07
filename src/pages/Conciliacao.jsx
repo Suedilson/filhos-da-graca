@@ -29,6 +29,7 @@ export default function Conciliacao({
   contasBancarias,
   arrecadacoes,
   contasPagar,
+  transferencias = [],
   tiposArrecadacao,
   categoriasContaPagar,
   aoAtualizar,
@@ -45,6 +46,8 @@ export default function Conciliacao({
   const [selecionados, setSelecionados] = useState([])
   // Observação de um movimento do extrato (edição aberta)
   const [editandoObs, setEditandoObs] = useState(null)
+  // Janela "É uma transferência" de um movimento
+  const [transferindo, setTransferindo] = useState(null)
   const [sincronia, setSincronia] = useState(null)
   const [sincronizando, setSincronizando] = useState(false)
 
@@ -148,6 +151,77 @@ export default function Conciliacao({
       .sort((a, b) => diasEntre(a.vencimento, mov.data) - diasEntre(b.vencimento, mov.data))[0]
   }
 
+  // Transferência já registrada que corresponde a este movimento (saída da origem / entrada no destino)
+  function sugestaoTransferencia(mov) {
+    const ligadas = new Set(daConta.filter((m) => m.lancamentoTipo === 'transferencia').map((m) => m.lancamentoId))
+    return transferencias
+      .filter((t) => t.ativo !== false && !ligadas.has(t.id) &&
+        Math.abs(Number(t.valor) - Math.abs(mov.valor)) < 0.005 &&
+        (mov.valor < 0 ? t.contaOrigemId === contaId : t.contaDestinoId === contaId) &&
+        t.data && diasEntre(t.data, mov.data) <= 3)
+      .sort((a, b) => diasEntre(a.data, mov.data) - diasEntre(b.data, mov.data))[0] || null
+  }
+
+  function abrirTransferencia(mov) {
+    const outras = contasAtivas.filter((c) => c.id !== contaId)
+    setTransferindo({ mov, outraContaId: outras[0]?.id || '', descricao: mov.descricao })
+  }
+
+  // Cria a transferência a partir do movimento e concilia; se a outra conta tiver o
+  // movimento correspondente (mesmo valor, sinal oposto, até 3 dias), concilia ele também
+  async function salvarTransferenciaDoMovimento() {
+    const { mov, outraContaId, descricao } = transferindo
+    if (!outraContaId) {
+      mostrarAviso('Escolha a outra conta da transferência.', 'erro')
+      return
+    }
+    const outra = contasAtivas.find((c) => c.id === outraContaId)
+    const sai = mov.valor < 0
+    setProcessando(mov.id)
+    try {
+      const ref = await addDoc(collection(db, 'transferencias'), {
+        data: mov.data,
+        valor: Math.abs(mov.valor),
+        contaOrigemId: sai ? contaId : outraContaId,
+        contaOrigemNome: sai ? conta?.nome || '' : outra?.nome || '',
+        contaDestinoId: sai ? outraContaId : contaId,
+        contaDestinoNome: sai ? outra?.nome || '' : conta?.nome || '',
+        descricao: String(descricao || mov.descricao || '').trim().slice(0, 200),
+        observacoes: 'Lançada pela conciliação bancária',
+        descricaoBanco: String(mov.descricao || '').slice(0, 300),
+        ativo: true,
+        criadoEm: serverTimestamp(),
+        atualizadoEm: serverTimestamp(),
+      })
+      const lote = writeBatch(db)
+      lote.update(doc(db, 'extratoBancario', mov.id), {
+        lancamentoId: ref.id, lancamentoTipo: 'transferencia', ignorado: false, atualizadoEm: serverTimestamp(),
+      })
+      const par = movimentos
+        .filter((m) => m.contaBancariaId === outraContaId && !m.lancamentoId && !m.ignorado &&
+          Math.abs(m.valor + mov.valor) < 0.005 && diasEntre(m.data, mov.data) <= 3)
+        .sort((a, b) => diasEntre(a.data, mov.data) - diasEntre(b.data, mov.data))[0]
+      if (par) {
+        lote.update(doc(db, 'extratoBancario', par.id), {
+          lancamentoId: ref.id, lancamentoTipo: 'transferencia', ignorado: false, atualizadoEm: serverTimestamp(),
+        })
+      }
+      await lote.commit()
+      setTransferindo(null)
+      await Promise.all([recarregar(), aoAtualizar()])
+      mostrarAviso(
+        `Transferência ${sai ? `${conta?.nome} → ${outra?.nome}` : `${outra?.nome} → ${conta?.nome}`} registrada e conciliada` +
+          (par ? ` (também na ${outra?.nome}).` : '.'),
+        'sucesso',
+      )
+    } catch (error) {
+      console.error(error)
+      mostrarAviso('Não foi possível registrar a transferência.', 'erro')
+    } finally {
+      setProcessando('')
+    }
+  }
+
   // Lançamento do site com o mesmo valor, sem conciliação, até 30 dias de distância:
   // provavelmente é o mesmo pagamento registrado com outra data
   function possivelDuplicado(mov) {
@@ -162,7 +236,7 @@ export default function Conciliacao({
   }
 
   // Movimentos que entraram duas vezes (mesmo extrato em arquivos diferentes)
-  const planoDuplicados = useMemo(() => planejarCorrecaoDuplicados(daConta), [daConta])
+  const planoDuplicados = planejarCorrecaoDuplicados(daConta)
   const [corrigindo, setCorrigindo] = useState(false)
 
   async function corrigirDuplicados() {
@@ -244,7 +318,9 @@ export default function Conciliacao({
       arrecadacoes.filter((a) => a.ativo !== false && a.contaBancariaId === contaId && (a.data || '') <= limite)
         .reduce((t, a) => t + Number(a.valor || 0), 0) -
       contasPagar.filter((d) => d.status === 'Paga' && d.ativo !== false && d.contaBancariaId === contaId && dataSaida(d) <= limite)
-        .reduce((t, d) => t + Number(d.valor || 0), 0)
+        .reduce((t, d) => t + Number(d.valor || 0), 0) +
+      transferencias.filter((t) => t.ativo !== false && (t.data || '') <= limite)
+        .reduce((tot, t) => tot + (t.contaDestinoId === contaId ? Number(t.valor || 0) : 0) - (t.contaOrigemId === contaId ? Number(t.valor || 0) : 0), 0)
   })()
 
   async function importar(event) {
@@ -743,6 +819,7 @@ export default function Conciliacao({
             const s = situacao(m)
             const sug = s === 'pendente' ? sugestao(m) : null
             const parecido = s === 'pendente' && !sug ? possivelDuplicado(m) : null
+            const sugT = s === 'pendente' && !sug ? sugestaoTransferencia(m) : null
             const ocupado = processando === m.id
             return (
               <li key={m.id} className={`cc-item cc-${s}${selecionados.includes(m.id) ? ' cc-selecionado' : ''}`}>
@@ -778,12 +855,14 @@ export default function Conciliacao({
                     </div>
                   )}
                   <small>
-                    {s === 'conciliado' && `✓ Conciliado com ${m.lancamentoTipo === 'arrecadacao' ? 'arrecadação' : 'despesa'} do site`}
+                    {s === 'conciliado' && `✓ Conciliado com ${m.lancamentoTipo === 'arrecadacao' ? 'arrecadação' : m.lancamentoTipo === 'transferencia' ? 'transferência entre contas' : 'despesa'} do site`}
                     {s === 'ignorado' && 'Ignorado (não é lançamento da igreja)'}
                     {s === 'pendente' && (sug
                       ? `Já lançado no site: ${sug.descricao} · ${dataBR(sug.data || dataSaida(sug) || sug.vencimento)}` +
                         (m.valor < 0 && sug.status !== 'Paga' ? ' (em aberto — será marcada como paga)' : '')
-                      : parecido
+                      : sugT
+                        ? `⇄ Transferência registrada: ${sugT.contaOrigemNome} → ${sugT.contaDestinoNome} · ${dataBR(sugT.data)}`
+                        : parecido
                         ? `⚠ Possível duplicado: ${parecido.descricao} · ${moeda(parecido.valor)} em ${dataBR(parecido.dataPagamento || parecido.data || parecido.vencimento)}`
                         : 'Ainda não lançado no site')}
                   </small>
@@ -792,6 +871,21 @@ export default function Conciliacao({
                 <div className="cc-actions">
                   {s === 'pendente' && sug && (
                     <button type="button" className="cc-btn-ok" disabled={ocupado} onClick={() => vincular(m, sug)}>✓ É este</button>
+                  )}
+                  {s === 'pendente' && !sug && sugT && (
+                    <button
+                      type="button"
+                      className="cc-btn-ok"
+                      disabled={ocupado}
+                      onClick={() => marcar(m, { lancamentoId: sugT.id, lancamentoTipo: 'transferencia', ignorado: false }, 'Transferência conciliada.')}
+                    >
+                      ✓ É esta
+                    </button>
+                  )}
+                  {s === 'pendente' && !sug && !sugT && contasAtivas.length > 1 && (
+                    <button type="button" className="cc-btn-ghost" disabled={ocupado} onClick={() => abrirTransferencia(m)} title="Dinheiro entre contas da igreja">
+                      ⇄ Transferência
+                    </button>
                   )}
                   {s === 'pendente' && !sug && parecido && (
                     <button type="button" className="cc-btn-ok" disabled={ocupado} onClick={() => vincular(m, parecido)}>✓ É este</button>
@@ -821,6 +915,46 @@ export default function Conciliacao({
             )
           })}
         </ul>
+      )}
+
+      {transferindo && (
+        <div className="finance-modal-backdrop">
+          <section className="finance-modal-card cc-modal">
+            <div className="finance-modal-header">
+              <div>
+                <span className="admin-section-label">Transferência entre contas</span>
+                <h2>{moeda(Math.abs(transferindo.mov.valor))} · {dataBR(transferindo.mov.data)}</h2>
+              </div>
+              <button type="button" className="finance-modal-close" onClick={() => setTransferindo(null)}>×</button>
+            </div>
+            <div className="finance-modal-form cc-form">
+              <p className="cc-wide cc-note">
+                {transferindo.mov.valor < 0
+                  ? <>Saiu da <b>{conta?.nome}</b> para:</>
+                  : <>Entrou na <b>{conta?.nome}</b> vindo de:</>}
+              </p>
+              <label className="cc-wide">
+                {transferindo.mov.valor < 0 ? 'Conta de destino' : 'Conta de origem'}
+                <select value={transferindo.outraContaId} onChange={(e) => setTransferindo({ ...transferindo, outraContaId: e.target.value })}>
+                  {contasAtivas.filter((c) => c.id !== contaId).map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}
+                </select>
+              </label>
+              <label className="cc-wide">
+                Descrição
+                <input value={transferindo.descricao} maxLength={200} onChange={(e) => setTransferindo({ ...transferindo, descricao: e.target.value })} />
+              </label>
+              <p className="cc-wide cc-note">
+                Não entra como receita nem despesa: só move o saldo entre as contas. Se o mesmo valor aparecer no extrato da outra conta, ele também é conciliado.
+              </p>
+              <div className="cc-wide cc-form-actions">
+                <button type="button" onClick={salvarTransferenciaDoMovimento} disabled={processando === transferindo.mov.id}>
+                  {processando === transferindo.mov.id ? 'Salvando...' : '⇄ Registrar transferência'}
+                </button>
+                <button type="button" className="cancel-button" onClick={() => setTransferindo(null)}>Cancelar</button>
+              </div>
+            </div>
+          </section>
+        </div>
       )}
 
       {lancando && (

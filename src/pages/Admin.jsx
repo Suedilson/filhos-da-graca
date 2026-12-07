@@ -680,6 +680,9 @@ function converterValor(texto) {
 }
 const [contasPagar, setContasPagar] = useState([])
 const [gruposDespesaAbertos, setGruposDespesaAbertos] = useState([])
+// Transferências entre contas da igreja (não são receita nem despesa)
+const [transferencias, setTransferencias] = useState([])
+const [formTransferencia, setFormTransferencia] = useState(null)
 // Janela "Associar a uma despesa" das arrecadações do gazofilácio entregues ao pastor
 const [associacaoGazofilacio, setAssociacaoGazofilacio] = useState(null)
 const [editandoContaPagarId, setEditandoContaPagarId] = useState(null)
@@ -831,6 +834,7 @@ useEffect(() => {
     carregarArrecadacoes()
     carregarContasPagar()
     carregarAprovisionamentos()
+    carregarTransferencias()
   }
 
   if (usuarioPodeAcessar('oracao')) {
@@ -2198,6 +2202,168 @@ async function excluirContaBancaria(id) {
     console.error(error)
   }
 }
+async function carregarTransferencias() {
+  try {
+    const snapshot = await getDocs(collection(db, 'transferencias'))
+    const lista = snapshot.docs.map((item) => ({ id: item.id, ...item.data() }))
+    lista.sort((a, b) => String(b.data || '').localeCompare(String(a.data || '')))
+    setTransferencias(lista)
+  } catch (error) {
+    console.error('Erro ao carregar transferências.', error)
+  }
+}
+
+function abrirNovaTransferencia(inicial = {}) {
+  const ativas = contasBancarias.filter((c) => c.ativo !== false)
+  setFormTransferencia({
+    data: obterHojeISO(),
+    valor: '',
+    contaOrigemId: ativas[0]?.id || '',
+    contaDestinoId: ativas[1]?.id || '',
+    descricao: '',
+    observacoes: '',
+    salvando: false,
+    ...inicial,
+  })
+}
+
+async function salvarTransferencia(event) {
+  event.preventDefault()
+  const f = formTransferencia
+  const valor = Math.round(converterValor(f.valor) * 100) / 100
+  if (!f.data) return mostrarAviso('Informe a data da transferência.', 'erro')
+  if (!valor || valor <= 0) return mostrarAviso('Informe o valor transferido.', 'erro')
+  if (!f.contaOrigemId || !f.contaDestinoId) return mostrarAviso('Escolha a conta de origem e a de destino.', 'erro')
+  if (f.contaOrigemId === f.contaDestinoId) return mostrarAviso('A conta de origem e a de destino precisam ser diferentes.', 'erro')
+  const origem = contasBancarias.find((c) => c.id === f.contaOrigemId)
+  const destino = contasBancarias.find((c) => c.id === f.contaDestinoId)
+  setFormTransferencia({ ...f, salvando: true })
+  try {
+    await addDoc(collection(db, 'transferencias'), {
+      data: f.data,
+      valor,
+      contaOrigemId: f.contaOrigemId,
+      contaOrigemNome: origem?.nome || '',
+      contaDestinoId: f.contaDestinoId,
+      contaDestinoNome: destino?.nome || '',
+      descricao: String(f.descricao || '').trim().slice(0, 200) || `Transferência ${origem?.nome || ''} → ${destino?.nome || ''}`,
+      observacoes: String(f.observacoes || '').trim().slice(0, 500),
+      ativo: true,
+      criadoEm: serverTimestamp(),
+      atualizadoEm: serverTimestamp(),
+    })
+    setFormTransferencia(null)
+    await carregarTransferencias()
+    mostrarAviso(`Transferência de ${formatarMoeda(valor)} registrada: ${origem?.nome} → ${destino?.nome}.`, 'sucesso')
+  } catch (error) {
+    console.error(error)
+    mostrarAviso('Não foi possível registrar a transferência.', 'erro')
+    setFormTransferencia((atual) => atual && { ...atual, salvando: false })
+  }
+}
+
+async function alternarTransferencia(t) {
+  const cancelar = t.ativo !== false
+  if (!confirm(cancelar ? `Cancelar a transferência de ${formatarMoeda(t.valor)} (${t.contaOrigemNome} → ${t.contaDestinoNome})?` : 'Reativar esta transferência?')) return
+  try {
+    await updateDoc(doc(db, 'transferencias', t.id), { ativo: !cancelar, atualizadoEm: serverTimestamp() })
+    await carregarTransferencias()
+  } catch (error) {
+    console.error(error)
+    mostrarAviso('Não foi possível atualizar a transferência.', 'erro')
+  }
+}
+
+async function excluirTransferencia(t) {
+  if (!confirm(`Excluir de vez a transferência de ${formatarMoeda(t.valor)} de ${formatarData(t.data)}? Isso não pode ser desfeito.`)) return
+  try {
+    await deleteDoc(doc(db, 'transferencias', t.id))
+    await carregarTransferencias()
+    mostrarAviso('Transferência excluída.', 'sucesso')
+  } catch (error) {
+    console.error(error)
+    mostrarAviso('Não foi possível excluir a transferência.', 'erro')
+  }
+}
+
+// Soma das transferências que entram e saem de uma conta até uma data
+function transferenciasDaConta(contaId, limite = '9999-12-31') {
+  let entradas = 0
+  let saidas = 0
+  for (const t of transferencias) {
+    if (t.ativo === false || (t.data || '') > limite) continue
+    if (t.contaDestinoId === contaId) entradas += Number(t.valor || 0)
+    if (t.contaOrigemId === contaId) saidas += Number(t.valor || 0)
+  }
+  return { entradas, saidas }
+}
+
+function renderizarModalTransferencia() {
+  if (!formTransferencia) return null
+  const f = formTransferencia
+  const ativas = contasBancarias.filter((c) => c.ativo !== false)
+  return (
+    <div className="finance-modal-backdrop">
+      <section className="finance-modal-card pay-modal">
+        <div className="finance-modal-header">
+          <div>
+            <span className="admin-section-label">Transferência entre contas</span>
+            <h2>⇄ Nova transferência</h2>
+            <small className="pay-modal-sub">Move dinheiro entre contas da igreja. Não entra como receita nem despesa.</small>
+          </div>
+          <button type="button" className="finance-modal-close" onClick={() => setFormTransferencia(null)} disabled={f.salvando}>×</button>
+        </div>
+        <form className="finance-modal-form pay-modal-form" onSubmit={salvarTransferencia}>
+          <label>
+            Sai da conta
+            <select value={f.contaOrigemId} onChange={(e) => setFormTransferencia({ ...f, contaOrigemId: e.target.value })}>
+              <option value="">Escolha</option>
+              {ativas.map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}
+            </select>
+          </label>
+          <label>
+            Entra na conta
+            <select value={f.contaDestinoId} onChange={(e) => setFormTransferencia({ ...f, contaDestinoId: e.target.value })}>
+              <option value="">Escolha</option>
+              {ativas.map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}
+            </select>
+          </label>
+          <label>
+            Data
+            <input type="date" required value={f.data} onChange={(e) => setFormTransferencia({ ...f, data: e.target.value })} />
+          </label>
+          <label>
+            Valor
+            <input
+              inputMode="decimal"
+              value={f.valor}
+              placeholder="Ex: 500,00"
+              onChange={(e) => setFormTransferencia({ ...f, valor: somenteValor(e.target.value) })}
+            />
+          </label>
+          <label className="pay-wide">
+            Descrição (opcional)
+            <input
+              value={f.descricao}
+              maxLength={200}
+              placeholder="Ex: Reforço de caixa da Stone"
+              onChange={(e) => setFormTransferencia({ ...f, descricao: e.target.value })}
+            />
+          </label>
+          <label className="pay-wide">
+            Observações (opcional)
+            <textarea value={f.observacoes} maxLength={500} onChange={(e) => setFormTransferencia({ ...f, observacoes: e.target.value })} />
+          </label>
+          <div className="pay-wide pay-actions">
+            <button type="submit" disabled={f.salvando}>{f.salvando ? 'Salvando...' : '✓ Registrar transferência'}</button>
+            <button type="button" className="cancel-button" onClick={() => setFormTransferencia(null)} disabled={f.salvando}>Cancelar</button>
+          </div>
+        </form>
+      </section>
+    </div>
+  )
+}
+
 async function carregarArrecadacoes() {
   try {
     const q = query(collection(db, 'arrecadacoes'), orderBy('data', 'desc'))
@@ -5752,13 +5918,16 @@ const saldosContasBancarias = contasBancarias.map((conta) => {
     .reduce((total, despesa) => total + Number(despesa.valor || 0), 0)
 
   const saldoInicial = Number(conta.saldoInicial || 0)
-  const saldoAtual = saldoInicial + entradasConta - saidasConta
+  const transf = transferenciasDaConta(conta.id)
+  const saldoAtual = saldoInicial + entradasConta - saidasConta + transf.entradas - transf.saidas
 
   return {
     ...conta,
     saldoInicial,
     entradasConta,
     saidasConta,
+    transferenciasEntrada: transf.entradas,
+    transferenciasSaida: transf.saidas,
     saldoAtual,
   }
 })
@@ -5821,7 +5990,11 @@ function calcularSaldoFinalFinanceiro(contaBancariaId) {
     )
     .reduce((total, item) => total + Number(item.valor || 0), 0)
 
-  const realizado = inicial + entradas - saidas
+  // Transferências só mudam o saldo de cada conta; no total da igreja elas se anulam
+  const transf = contaBancariaId === undefined
+    ? { entradas: 0, saidas: 0 }
+    : transferenciasDaConta(contaBancariaId, dataSaldoFinalFinanceiro)
+  const realizado = inicial + entradas - saidas + transf.entradas - transf.saidas
   return { realizado, previsto: realizado - emAberto, emAberto }
 }
 
@@ -9106,6 +9279,7 @@ function formatarMoeda(valor) {
 
     {renderizarModalPagamento()}
     {renderizarModalAssociacaoGazofilacio()}
+    {renderizarModalTransferencia()}
 
     {modoFinanceiro === 'dre' && (
       <Dre
@@ -9147,7 +9321,8 @@ function formatarMoeda(valor) {
         contasPagar={contasPagar}
         tiposArrecadacao={tiposArrecadacao}
         categoriasContaPagar={categoriasContaPagar}
-        aoAtualizar={() => Promise.all([carregarArrecadacoes(), carregarContasPagar()])}
+        transferencias={transferencias}
+        aoAtualizar={() => Promise.all([carregarArrecadacoes(), carregarContasPagar(), carregarTransferencias()])}
       />
     )}
 
@@ -9385,6 +9560,82 @@ function formatarMoeda(valor) {
               </article>
             ))}
           </div>
+        </section>
+
+        <section className="admin-card finance-transfer-card">
+          <div className="finance-transfer-head">
+            <div>
+              <span className="admin-section-label">Transferências</span>
+              <h2>Transferências entre contas</h2>
+              <p>Dinheiro que passou de uma conta da igreja para outra. Muda o saldo de cada conta, mas não é receita nem despesa.</p>
+            </div>
+            <button
+              type="button"
+              className="finance-primary-action"
+              onClick={() => abrirNovaTransferencia()}
+              disabled={contasBancarias.filter((c) => c.ativo !== false).length < 2}
+            >
+              ⇄ Nova transferência
+            </button>
+          </div>
+
+          {saldosContasBancarias.length > 0 && (
+            <div className="finance-month-balance-accounts">
+              {saldosContasBancarias.filter((c) => c.ativo !== false).map((c) => (
+                <article key={c.id}>
+                  <span>{c.nome} · saldo atual</span>
+                  <strong className={c.saldoAtual < 0 ? 'negative' : ''}>{formatarMoeda(c.saldoAtual)}</strong>
+                </article>
+              ))}
+            </div>
+          )}
+
+          {transferencias.length === 0 ? (
+            <p className="finance-transfer-empty">Nenhuma transferência registrada.</p>
+          ) : (
+            <div className="finance-table-scroll">
+              <table className="finance-spreadsheet-table">
+                <thead>
+                  <tr>
+                    <th>Data</th>
+                    <th>De</th>
+                    <th>Para</th>
+                    <th>Descrição</th>
+                    <th>Status</th>
+                    <th className="finance-money-column">Valor</th>
+                    <th>Ações</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {transferencias.map((t) => (
+                    <tr key={t.id} className={t.ativo === false ? 'finance-row-canceled' : ''}>
+                      <td>{formatarData(t.data)}</td>
+                      <td>{t.contaOrigemNome || '-'}</td>
+                      <td>{t.contaDestinoNome || '-'}</td>
+                      <td>
+                        <strong>{t.descricao}</strong>
+                        {t.observacoes && <small>{t.observacoes}</small>}
+                      </td>
+                      <td>
+                        <span className={t.ativo === false ? 'finance-status canceled' : 'finance-status active'}>
+                          {t.ativo === false ? 'Cancelada' : 'Ativa'}
+                        </span>
+                      </td>
+                      <td className="finance-money-column">{formatarMoeda(t.valor)}</td>
+                      <td>
+                        <div className="finance-table-actions">
+                          <button type="button" className="deactivate-button" onClick={() => alternarTransferencia(t)}>
+                            {t.ativo === false ? 'Reativar' : 'Cancelar'}
+                          </button>
+                          <button type="button" onClick={() => excluirTransferencia(t)}>Excluir</button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </section>
       </section>
     )}
